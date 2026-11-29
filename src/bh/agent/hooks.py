@@ -114,6 +114,14 @@ def rules_decision(cmd: str) -> str | None:
 
 def lock_for(urls: list[str]) -> str | None:
     """Denial message if one of `urls` is on an origin the tools have not covered yet."""
+    # a host built from a shell variable ($h, ${h}, `...`) cannot be checked: say so instead of asking for bh-recon on
+    # a host named "$h" (run 79: the hunter thought the target was locked and left q for the MCP tool)
+    unexpanded = [u for u in urls if re.search(r"[$`{]", c.host_of(u) or u.split("://", 1)[-1].split("/", 1)[0])]
+    if unexpanded:
+        return (
+            f"{c.LOCK_MARK} the hook cannot expand a shell variable in a host ({unexpanded[0][:80]}). Write each origin "
+            "literally; a loop over full URLs works: for u in https://a.example/ https://b.example/; do q -i \"$u\"; done"
+        )
     d = c.bh_dir()
     missing: dict[str, list[str]] = {}
     for url in urls:
