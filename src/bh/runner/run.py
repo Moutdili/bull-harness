@@ -92,12 +92,14 @@ MISSION_CONTINUE_PROMPT = (
 # 1.5x the highest peak measured: a healthy segment never rotates, one whose observations pile up does. Above it,
 # the next leg is a fresh session from the board instead of `--resume` (which re-reads the whole history every
 # turn). At CONTEXT_HARD_FACTOR x the threshold the leg is stopped after the turn in progress, then rotated.
-CONTEXT_ROTATE_TOKENS = int(os.environ.get("BH_CONTEXT_ROTATE_TOKENS", "30000"))
+# Mio, 2026-11-29: 30k cut sessions every ~20 turns and lost the thread; the models have a 1M window, so a session
+# now keeps 200k of context before it rotates (hard stop at CONTEXT_HARD_FACTOR x, 400k).
+CONTEXT_ROTATE_TOKENS = int(os.environ.get("BH_CONTEXT_ROTATE_TOKENS", "200000"))
 CONTEXT_HARD_FACTOR = 2
 # A hunt in the persistent browser (scope with a `passthrough` host) piles up selectors and page state: 30k is reached
 # in 20-45 turns and every fresh session forgets the page (audit I9). There: 60k and 5 legs. BH_CONTEXT_ROTATE_TOKENS
 # and BH_MAX_LEGS, when set, win for every scope.
-BROWSER_ROTATE_TOKENS, BROWSER_MAX_LEGS = 60000, 5
+BROWSER_ROTATE_TOKENS, BROWSER_MAX_LEGS = 200000, 5  # at least the general threshold (Mio, 2026-11-29)
 
 
 def _env_int(env, name: str) -> int | None:
@@ -1475,6 +1477,10 @@ def merge_result(res: SegmentResult, result: dict | None) -> None:
             if sub == "success" and not result.get("is_error")
             else "max_turns"
             if sub == "error_max_turns"
+            # the runner cut this leg itself (context over the hard limit): claude -p ends it as an execution error,
+            # but the next leg rotates from the board (run 80 ended there instead of rotating)
+            else "ok"
+            if sub == "error_during_execution" and res.overflow
             else "error"
         )
 
@@ -2767,6 +2773,52 @@ def run_segment(
         )
 
 
+# ------------------------------------------------------------------ DNS of the scope (host side)
+DNS_HOSTS_MAX = 20
+_DNS_RESERVED = {"test", "example", "invalid", "localhost", "local", "lab", "internal"}
+_DNS_NAME = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
+
+
+def dns_facts(board: Board, scope: Scope, run_id: int, say=lambda _m: None) -> int:
+    """The CNAME chain of each exact in-scope host, resolved on the host (the sandbox has no DNS of its own) and
+    written on the board when new or changed: a CDN that adds no header (Akamai) shows in its name. Only public
+    resolvers are asked; nothing is sent to the target. Returns the facts written."""
+    hosts = []
+    for r in scope.in_scope:
+        h = (getattr(r, "host", None) or "").lower().rstrip(".")
+        if h.rsplit(".", 1)[-1] in _DNS_RESERVED:
+            continue  # RFC 2606/6761 names: never in public DNS
+        if r.type in ("url", "domain") and h and "*" not in h and _DNS_NAME.match(h) and h not in hosts:
+            hosts.append(h)
+    written = 0
+    for h in hosts[:DNS_HOSTS_MAX]:
+        try:
+            out = subprocess.run(
+                ["dig", "+short", "+time=2", "+tries=1", h], capture_output=True, text=True, timeout=8
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            return written
+        chain = [ln.strip().rstrip(".") for ln in out.splitlines() if ln.strip() and not ln.startswith(";")][:8]
+        if not chain:
+            continue
+        line = " -> ".join([h, *chain])
+        key = f"dns:{scope.program}:{h}"
+        if board.meta_get(key, "") == line:
+            continue
+        board.meta_set(key, line)
+        board.add_fact(
+            scope.program,
+            f"dns {h}: " + (f"CNAME {chain[0]}" if not re.match(r"^[0-9.:a-f]+$", chain[0]) else "A records only"),
+            f"{line} (resolved on the host by the runner; a CNAME names the CDN or load balancer in front)",
+            kind="harness",
+            run_id=run_id,
+        )
+        written += 1
+    if written:
+        say(f"  ⌁ dns: {written} in-scope host(s) resolved on the board")
+    return written
+
+
 def _run_locked(
     scope: Scope,
     scope_file: Path,
@@ -2815,6 +2867,8 @@ def _run_locked(
     )
     if mission is not None:
         board.run_set(run_id, mission=missions.dumps(mission))
+    if scope.platform != "local":
+        dns_facts(board, scope, run_id, say)
     skills = allowed_skills(scope)  # D18: None while lot C's skills are not there (the cards path)
     clean_sandbox(prog, sandbox_home(run_id), skills)
     # before the prompt is written: a recipe identity without a live session is left out of it

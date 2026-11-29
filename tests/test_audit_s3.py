@@ -184,7 +184,7 @@ def test_cards_mounted_read_only_for_the_agent():
 
 # ------------------------------------------------------------------ I9: limits and the browser in the handoff
 def test_segment_limits_for_a_browser_scope():
-    assert run.segment_limits(_scope(support=PT), env={}) == (60000, 5)
+    assert run.segment_limits(_scope(support=PT), env={}) == (run.BROWSER_ROTATE_TOKENS, 5)
     assert run.segment_limits(_scope(), env={}) == (run.CONTEXT_ROTATE_TOKENS, run.MAX_LEGS)
     assert run.segment_limits(_scope(support=PT), env={"BH_CONTEXT_ROTATE_TOKENS": "45000", "BH_MAX_LEGS": "4"}) == (
         45000,
