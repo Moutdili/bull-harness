@@ -26,6 +26,10 @@ LOT_H = {
     "web-cache", "saml", "websocket-origin", "graphql-schema-from-errors", "wordpress-rest", "api-surface-mapping",
     # wave W4: G (Microsoft services), F (white box), C (severity)
     "agent-actions", "entra", "graph", "power-platform", "whitebox", "cvss-from-evidence",
+    # network skills (2026-11-28): the ones that need no raw-socket tool
+    "network-master", "cache-deception-delimiters", "cache-key-poisoning", "crlf-request-injection", "esi-injection",
+    "grpc-web", "header-smuggling", "protocol-smuggling-ssrf", "proxy-path-confusion", "proxy-routing-host",
+    "timing-side-channel", "unicode-normalization", "waf-parser-differential",
 }  # fmt: skip
 PROGRAM_CARDS = (
     "msrc-copilot", "msrc-onedrive", "bh-web-manual", "ai-connectors", "ai-conversation-isolation", "ai-file-upload",
