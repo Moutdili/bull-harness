@@ -242,6 +242,7 @@ REQUEST = _obj(
         "json": {"type": ["object", "array", "string"], "description": "JSON body (sets Content-Type)"},
         "headers": HEADERS,
         "max_bytes": _int("body bytes shown (default 400; the whole body is kept under raw/)", 0, 100000),
+        "show_headers": _bool("also show the response status line and headers (q -i): Via, X-Cache, Age, Server..."),
     },
     ("url",),
 )
@@ -277,6 +278,8 @@ def request(args: dict) -> dict:
         return error(f"request: {bad}")
     if "body" in args and "json" in args:
         return error("request: body or json, not both")
+    if args.get("show_headers"):
+        argv.append("-i")
     if "as" in args:
         argv += ["-a", args["as"]]
     if "method" in args:
